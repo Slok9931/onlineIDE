@@ -51,7 +51,7 @@ def run_file(filename, extension, timeout, input_data, java_file_class_name=None
 
         result = subprocess.run(cmd, shell=True, input=input_data, capture_output=True, text=True, timeout=int(timeout))
         output = result.stdout + result.stderr
-        return output, not result.stderr
+        return output, result.returncode == 0
     except subprocess.TimeoutExpired:
         return "Time limit exceeded", False
     except Exception as e:

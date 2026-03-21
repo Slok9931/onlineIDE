@@ -8,8 +8,10 @@ RUN apt-get update -y && apt-get install -y \
     build-essential \
     openjdk-8-jdk \
     python3 \
+    python3-pip \
     coreutils \
     && apt-get install -y nodejs npm \
+    && pip3 install --no-cache-dir pandas scikit-learn matplotlib \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # Optional: Uncomment to add a non-root user

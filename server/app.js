@@ -1,7 +1,9 @@
 const express = require('express');
+const http = require('http');
 const amqp = require('amqplib/callback_api');
 // const amqp = require('amqp-connection-manager');
 const redis = require('redis');
+const { Server } = require('socket.io');
 const EventEmitter = require('events');
 const eventEmitter = new EventEmitter();
 const compression = require('compression');
@@ -24,6 +26,11 @@ const {
 } = require('fs');
 app.use(cors())
 
+const MAX_RUNTIME_FILES = 20;
+const MAX_RUNTIME_FILE_BYTES = 1024 * 1024;
+const MAX_RUNTIME_TOTAL_BYTES = 5 * 1024 * 1024;
+const MAX_EXECUTION_TIMEOUT_SECONDS = 15;
+
 // middleware
 app.use(express.json());
 //for gzip compression
@@ -38,12 +45,114 @@ const client = redis.createClient({
     port: 6379
 })
 
+const subscriber = redis.createClient({
+    host: 'redis-server',
+    port: 6379
+})
+
 client.on('error', (err) => {
     console.log("Error " + err)
 });
 
+subscriber.on('error', (err) => {
+    console.log("Subscriber Error " + err)
+});
+
+const httpServer = http.createServer(app);
+const io = new Server(httpServer, {
+    cors: {
+        origin: '*',
+        methods: ['GET', 'POST']
+    }
+});
+
+function submissionRoom(submissionId) {
+    return `submission:${submissionId}`;
+}
+
+io.on('connection', (socket) => {
+    socket.on('join_submission', (submissionId) => {
+        if (!submissionId || typeof submissionId !== 'string') {
+            return;
+        }
+
+        socket.join(submissionRoom(submissionId));
+
+        client.get(submissionId, (err, status) => {
+            if (err || !status) return;
+            if (status === '{"status":"Processing"}') return;
+
+            try {
+                const parsed = JSON.parse(status);
+                io.to(submissionRoom(submissionId)).emit('execution_result', parsed);
+            } catch (parseError) {
+                console.log(parseError);
+            }
+        });
+    });
+});
+
+subscriber.subscribe('execution_result');
+subscriber.on('message', (channel, message) => {
+    if (channel !== 'execution_result') return;
+
+    try {
+        const result = JSON.parse(message);
+        const submissionId = result.submission_id;
+        if (!submissionId) return;
+        io.to(submissionRoom(submissionId)).emit('execution_result', result);
+    } catch (err) {
+        console.log(err);
+    }
+});
+
 function random(size) {
     return require("crypto").randomBytes(size).toString('hex');
+}
+
+function normalizeRuntimeFiles(rawFiles) {
+    if (!rawFiles) {
+        return { valid: true, files: [] };
+    }
+
+    let normalized = [];
+
+    if (Array.isArray(rawFiles)) {
+        normalized = rawFiles.map((file) => ({
+            path: (file && file.path) || (file && file.name) || (file && file.filename),
+            content: (file && file.content) || (file && file.data) || ""
+        }));
+    } else if (typeof rawFiles === 'object') {
+        normalized = Object.entries(rawFiles).map(([path, content]) => ({ path, content }));
+    } else {
+        return { valid: false, reason: 'runtime files must be an array or object map' };
+    }
+
+    if (normalized.length > MAX_RUNTIME_FILES) {
+        return { valid: false, reason: `max ${MAX_RUNTIME_FILES} runtime files allowed` };
+    }
+
+    let totalBytes = 0;
+    for (const file of normalized) {
+        if (!file.path || typeof file.path !== 'string') {
+            return { valid: false, reason: 'runtime file path is required' };
+        }
+        if (typeof file.content !== 'string') {
+            return { valid: false, reason: 'runtime file content must be a string' };
+        }
+
+        const fileSize = Buffer.byteLength(file.content, 'utf8');
+        if (fileSize > MAX_RUNTIME_FILE_BYTES) {
+            return { valid: false, reason: `runtime file ${file.path} exceeds ${MAX_RUNTIME_FILE_BYTES} bytes` };
+        }
+        totalBytes += fileSize;
+    }
+
+    if (totalBytes > MAX_RUNTIME_TOTAL_BYTES) {
+        return { valid: false, reason: `total runtime files exceed ${MAX_RUNTIME_TOTAL_BYTES} bytes` };
+    }
+
+    return { valid: true, files: normalized };
 }
 
 app.get('/' , (req,res)=>{
@@ -126,16 +235,19 @@ app.post('/submit', (req, res) => {
     console.log("A post request has been made");
     // let data_src = req.body.src;
     // let data_src = req.body ;
+    const runtimeFilesCheck = normalizeRuntimeFiles(req.body.runtimeFiles || req.body.files);
+
     data_src = {
         "src": req.body.src,
-        "stdin": req.body.stdin,
+        "stdin": req.body.stdin || "",
         "lang": req.body.lang,
         "timeout": req.body.timeout,
+        "files": runtimeFilesCheck.files,
         "filename": "Test" + random(10)
     }
     // console.log(data_src);
 
-    if (req.body.src && req.body.lang && parseInt(req.body.timeout) <= 5) {
+    if (req.body.src && req.body.lang && parseInt(req.body.timeout) <= MAX_EXECUTION_TIMEOUT_SECONDS && runtimeFilesCheck.valid) {
 
         if (data_src) {
             // sending data with the help of emitter
@@ -146,7 +258,7 @@ app.post('/submit', (req, res) => {
         // res.status(202).send('http://localhost:8080/results/' + data_src.filename);
     } else {
 
-        console.log("Invalid Request has been made")
+        console.log("Invalid Request has been made", runtimeFilesCheck.reason || "")
         let result = {
             'output': "Invalid Request",
             'status': "Invalid Request",
@@ -176,7 +288,7 @@ app.get("/results/:filename", (req, res) => {
     });
 })
 
-app.listen(port1, () => {
+httpServer.listen(port1, () => {
     console.log(`Server app listening at http://localhost:${port1}`)//port : 9090
 })
 
