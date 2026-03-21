@@ -11,7 +11,7 @@ RUN apt-get update -y && apt-get install -y \
     python3-pip \
     coreutils \
     && apt-get install -y nodejs npm \
-    && pip3 install --no-cache-dir pandas scikit-learn matplotlib \
+    && pip3 install --no-cache-dir numpy pandas scipy scikit-learn matplotlib seaborn plotly streamlit \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # Optional: Uncomment to add a non-root user
