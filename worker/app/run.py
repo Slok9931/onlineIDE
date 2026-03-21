@@ -2,6 +2,18 @@
 import sys
 import subprocess
 import gc
+import os
+
+# Restrict math libraries to a single thread in sandboxed environments.
+# This prevents OpenBLAS/MKL pthread_create failures when process limits are tight.
+PYTHON_SINGLE_THREAD_ENV = {
+    "OMP_NUM_THREADS": "1",
+    "OPENBLAS_NUM_THREADS": "1",
+    "MKL_NUM_THREADS": "1",
+    "NUMEXPR_NUM_THREADS": "1",
+    "VECLIB_MAXIMUM_THREADS": "1",
+    "BLIS_NUM_THREADS": "1",
+}
 
 def changing_class_name(filename):
     """Extract and rename Java class file."""
@@ -40,8 +52,10 @@ def compile_file(filename, extension):
 def run_file(filename, extension, timeout, input_data, java_file_class_name=None):
     """Run the compiled file or script."""
     try:
+        env = None
         if extension == "py":
             cmd = f"cd temp/ && python3 {filename}.{extension}"
+            env = {**os.environ, **PYTHON_SINGLE_THREAD_ENV}
         elif extension in ("cpp", "c"):
             cmd = f"cd temp/ && ./{filename}"
         elif extension == "java":
@@ -49,7 +63,15 @@ def run_file(filename, extension, timeout, input_data, java_file_class_name=None
         else:
             return "Unsupported file extension", False
 
-        result = subprocess.run(cmd, shell=True, input=input_data, capture_output=True, text=True, timeout=int(timeout))
+        result = subprocess.run(
+            cmd,
+            shell=True,
+            input=input_data,
+            capture_output=True,
+            text=True,
+            timeout=int(timeout),
+            env=env,
+        )
         output = result.stdout + result.stderr
         return output, result.returncode == 0
     except subprocess.TimeoutExpired:
