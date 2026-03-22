@@ -29,7 +29,7 @@ app.use(cors())
 const MAX_RUNTIME_FILES = 20;
 const MAX_RUNTIME_FILE_BYTES = 1024 * 1024;
 const MAX_RUNTIME_TOTAL_BYTES = 5 * 1024 * 1024;
-const MAX_EXECUTION_TIMEOUT_SECONDS = 15;
+const MAX_EXECUTION_TIMEOUT_SECONDS = 120;
 
 // middleware
 app.use(express.json());
@@ -236,18 +236,22 @@ app.post('/submit', (req, res) => {
     // let data_src = req.body.src;
     // let data_src = req.body ;
     const runtimeFilesCheck = normalizeRuntimeFiles(req.body.runtimeFiles || req.body.files);
+    const requestedTimeout = Number.parseInt(req.body.timeout, 10);
+    const safeTimeout = Number.isFinite(requestedTimeout) && requestedTimeout > 0
+        ? Math.min(requestedTimeout, MAX_EXECUTION_TIMEOUT_SECONDS)
+        : MAX_EXECUTION_TIMEOUT_SECONDS;
 
-    data_src = {
+    const data_src = {
         "src": req.body.src,
         "stdin": req.body.stdin || "",
         "lang": req.body.lang,
-        "timeout": req.body.timeout,
+        "timeout": safeTimeout,
         "files": runtimeFilesCheck.files,
         "filename": "Test" + random(10)
     }
     // console.log(data_src);
 
-    if (req.body.src && req.body.lang && parseInt(req.body.timeout) <= MAX_EXECUTION_TIMEOUT_SECONDS && runtimeFilesCheck.valid) {
+    if (req.body.src && req.body.lang && runtimeFilesCheck.valid) {
 
         if (data_src) {
             // sending data with the help of emitter
@@ -258,9 +262,10 @@ app.post('/submit', (req, res) => {
         // res.status(202).send('http://localhost:8080/results/' + data_src.filename);
     } else {
 
-        console.log("Invalid Request has been made", runtimeFilesCheck.reason || "")
+        const validationReason = runtimeFilesCheck.reason || "missing src/lang or invalid runtime files";
+        console.log("Invalid Request has been made", validationReason)
         let result = {
-            'output': "Invalid Request",
+            'output': `Invalid Request: ${validationReason}`,
             'status': "Invalid Request",
         }
         client.setex(data_src.filename.toString(), 300, JSON.stringify(result));
