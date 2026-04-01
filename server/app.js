@@ -32,7 +32,7 @@ const MAX_RUNTIME_TOTAL_BYTES = 5 * 1024 * 1024;
 const MAX_EXECUTION_TIMEOUT_SECONDS = 120;
 
 // middleware
-app.use(express.json());
+app.use(express.json({ limit: '6mb' }));
 //for gzip compression
 app.use(compression({
     level :7,
